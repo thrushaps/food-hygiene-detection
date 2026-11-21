@@ -1,0 +1,10 @@
+# Rename to data.yaml after updating paths and class names.
+path: ./dataset
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: person
+  1: gloves
+  2: head_cover
