@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 4
+names: ['apron', 'gloves', 'hairnet', 'mask']
+
+roboflow:
+  workspace: thrushaps-gmail-com
+  project: kitchen_ppe-zwcwd-zrqkb
+  version: 1
+  license: CC BY 4.0
+  url: https://app.roboflow.com/thrushaps-gmail-com/kitchen_ppe-zwcwd-zrqkb/1
