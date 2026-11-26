@@ -1,7 +1,8 @@
+
 from pathlib import Path
 from collections import Counter
 
-dataset = Path("dataset")
+dataset = Path("raw_dataset/kitchen_hygiene_monitor")
 class_counts = Counter()
 
 for split in ["train", "valid", "test"]:

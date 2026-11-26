@@ -1,8 +1,8 @@
-.venv/
-__pycache__/
-*.pyc
-models/*.pt
+# Dataset files
+prepared_dataset/
+prepared_dataset.zip
 dataset/
-snapshots/*
-violations.csv
-*.pt
+*.zip
+
+# Training outputs
+runs/

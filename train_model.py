@@ -1,12 +1,11 @@
-
 from ultralytics import YOLO
 
-# Load pretrained YOLO11 model
+# Load pretrained YOLO11 Nano model
 model = YOLO("yolo11n.pt")
 
-# Train using your hygiene dataset
+# Train using the prepared gloves and hairnet dataset
 results = model.train(
-    data="raw_dataset/kitchen_hygiene_monitor/data.yaml",
+    data="prepared_dataset/data.yaml",
     epochs=50,
     imgsz=640,
     batch=8,
