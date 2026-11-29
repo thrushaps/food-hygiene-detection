@@ -1,0 +1,370 @@
+
+<div class="dashboard">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+
+    <div class="brand">
+      <span class="brand-icon">✦</span>
+      <div>
+        <h2>HygieneGuard</h2>
+        <small>FACTORY MONITORING</small>
+      </div>
+    </div>
+
+    <p class="menu-label">MAIN MENU</p>
+
+    <button class="nav-item"
+            [class.active]="currentPage === 'dashboard'"
+            (click)="setPage('dashboard')">
+      ▦ &nbsp; Dashboard
+    </button>
+
+    <button class="nav-item"
+            [class.active]="currentPage === 'violations'"
+            (click)="setPage('violations')">
+      ◉ &nbsp; Violations
+    </button>
+
+    <button class="nav-item"
+            [class.active]="currentPage === 'live'"
+            (click)="setPage('live')">
+      ▣ &nbsp; Live Monitoring
+    </button>
+
+    <div class="sidebar-bottom">
+      <span class="status-dot"></span>
+      Detection system active
+    </div>
+
+  </aside>
+
+
+  <!-- MAIN CONTENT -->
+  <main class="main-content">
+
+
+    <!-- 1. DASHBOARD PAGE -->
+    <div *ngIf="currentPage === 'dashboard'">
+
+      <header class="topbar">
+        <div>
+          <h1>Hygiene Dashboard</h1>
+          <p>Monitor factory hygiene compliance in real time.</p>
+        </div>
+        <span class="admin">Administrator</span>
+      </header>
+
+      <section class="welcome">
+        <div>
+          <h2>Factory Compliance Overview</h2>
+          <p>Track PPE violations and maintain workplace hygiene standards.</p>
+        </div>
+        <span class="live-badge">● SYSTEM ONLINE</span>
+      </section>
+
+      <section class="stats-grid">
+
+        <article class="stat-card">
+          <span>Total Violations</span>
+          <h2>{{ totalViolations }}</h2>
+          <small>Recorded violations</small>
+        </article>
+
+        <article class="stat-card">
+          <span>Total Records</span>
+          <h2>{{ totalRecords }}</h2>
+          <small>Detection records</small>
+        </article>
+
+        <article class="stat-card">
+          <span>System Status</span>
+          <h2 class="healthy">{{ systemStatus }}</h2>
+          <small>Backend connection</small>
+        </article>
+
+      </section>
+
+      <section class="table-section">
+
+        <div class="section-heading">
+          <div>
+            <h2>Recent Violations</h2>
+            <p>Recorded PPE compliance violations</p>
+          </div>
+          <button (click)="loadDashboard()">↻ Refresh</button>
+        </div>
+
+        <div class="table-wrapper">
+          <table>
+
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Person</th>
+                <th>Missing Equipment</th>
+                <th>Status</th>
+                <th>Snapshot</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              <tr *ngFor="let item of violations">
+                <td>{{ item.Date }}</td>
+                <td>{{ item.Time }}</td>
+                <td>{{ item.Person }}</td>
+                <td>{{ item['Missing Equipment'] }}</td>
+                <td>
+                  <span class="violation-badge">
+                    {{ item.Status }}
+                  </span>
+                </td>
+                <td>
+                  <a *ngIf="item.snapshot_url"
+                     [href]="snapshotUrl(item)"
+                     target="_blank"
+                     rel="noopener noreferrer"
+                     class="snapshot-link">
+                    <img [src]="snapshotUrl(item)"
+                         [alt]="'Violation snapshot for ' + item.Person"
+                         class="snapshot-thumb">
+                  </a>
+                  <span *ngIf="!item.snapshot_url">
+                    {{ item.Snapshot ? 'Image unavailable' : '—' }}
+                  </span>
+                </td>
+              </tr>
+
+              <tr *ngIf="violations.length === 0">
+                <td colspan="6" class="empty">
+                  {{ loading ? 'Loading records...' : 'No violation records found.' }}
+                </td>
+              </tr>
+            </tbody>
+
+          </table>
+        </div>
+
+      </section>
+
+    </div>
+
+
+    <!-- 2. VIOLATIONS PAGE -->
+    <div *ngIf="currentPage === 'violations'">
+
+      <header class="topbar">
+        <div>
+          <h1>All Violations</h1>
+          <p>Complete history of factory hygiene violations.</p>
+        </div>
+        <span class="admin">Administrator</span>
+      </header>
+
+      <section class="stats-grid">
+
+        <article class="stat-card">
+          <span>Total Violations</span>
+          <h2>{{ totalViolations }}</h2>
+          <small>Recorded violations</small>
+        </article>
+
+        <article class="stat-card">
+          <span>Total Records</span>
+          <h2>{{ totalRecords }}</h2>
+          <small>Detection records</small>
+        </article>
+
+      </section>
+
+      <section class="table-section">
+
+        <div class="section-heading">
+          <div>
+            <h2>Violation Records</h2>
+            <p>All recorded PPE compliance violations</p>
+          </div>
+          <button (click)="loadDashboard()">↻ Refresh</button>
+        </div>
+
+        <div class="table-wrapper">
+          <table>
+
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Person</th>
+                <th>Missing Equipment</th>
+                <th>Status</th>
+                <th>Snapshot</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              <tr *ngFor="let item of violations">
+                <td>{{ item.Date }}</td>
+                <td>{{ item.Time }}</td>
+                <td>{{ item.Person }}</td>
+                <td>{{ item['Missing Equipment'] }}</td>
+                <td>
+                  <span class="violation-badge">
+                    {{ item.Status }}
+                  </span>
+                </td>
+                <td>
+                  <a *ngIf="item.snapshot_url"
+                     [href]="snapshotUrl(item)"
+                     target="_blank"
+                     rel="noopener noreferrer"
+                     class="snapshot-link">
+                    <img [src]="snapshotUrl(item)"
+                         [alt]="'Violation snapshot for ' + item.Person"
+                         class="snapshot-thumb">
+                  </a>
+                  <span *ngIf="!item.snapshot_url">
+                    {{ item.Snapshot ? 'Image unavailable' : '—' }}
+                  </span>
+                </td>
+              </tr>
+
+              <tr *ngIf="violations.length === 0">
+                <td colspan="6" class="empty">
+                  {{ loading ? 'Loading records...' : 'No violation records found.' }}
+                </td>
+              </tr>
+            </tbody>
+
+          </table>
+        </div>
+
+      </section>
+
+    </div>
+
+
+    <!-- 3. LIVE MONITORING PAGE -->
+    <div *ngIf="currentPage === 'live'">
+
+      <header class="topbar">
+        <div>
+          <h1>Live Monitoring</h1>
+          <p>Monitor factory hygiene compliance.</p>
+        </div>
+        <span class="admin">Administrator</span>
+      </header>
+
+      <section class="welcome">
+        <div>
+          <h2>Detection System</h2>
+          <p>Real-time PPE compliance monitoring.</p>
+        </div>
+        <span class="live-badge">● {{ liveStatus | uppercase }}</span>
+      </section>
+
+      <section class="stats-grid">
+
+        <article class="stat-card">
+          <span>System Status</span>
+          <h2 class="healthy">{{ systemStatus }}</h2>
+          <small>Backend connection</small>
+        </article>
+
+        <article class="stat-card">
+          <span>Total Violations</span>
+          <h2>{{ totalViolations }}</h2>
+          <small>Recorded violations</small>
+        </article>
+
+      </section>
+
+      <section class="live-monitoring">
+        <div class="section-heading">
+          <div>
+            <h2>Camera Monitoring</h2>
+            <p>Live webcam feed with detections from the existing Python models.</p>
+          </div>
+          <button *ngIf="!liveStarted" (click)="startLiveMonitoring()">
+            Start monitoring
+          </button>
+          <button *ngIf="liveStarted"
+                  class="stop-button"
+                  (click)="stopLiveMonitoring()">
+            Stop monitoring
+          </button>
+        </div>
+
+        <div class="camera-view"
+             *ngIf="liveStarted; else cameraStopped"
+             [style.aspect-ratio]="liveFrameWidth + ' / ' + liveFrameHeight">
+          <img [src]="liveStreamUrl" alt="Live webcam feed">
+          <svg class="detection-overlay"
+               [attr.viewBox]="'0 0 ' + liveFrameWidth + ' ' + liveFrameHeight"
+               preserveAspectRatio="xMidYMid meet"
+               aria-label="Person and PPE detection overlays">
+            <g *ngFor="let person of livePeople">
+              <rect [attr.x]="person.box[0]"
+                    [attr.y]="person.box[1]"
+                    [attr.width]="person.box[2] - person.box[0]"
+                    [attr.height]="person.box[3] - person.box[1]"
+                    class="person-box"
+                    [class.compliant-box]="person.status === 'COMPLIANT'"
+                    [class.violation-box]="person.status === 'VIOLATION'">
+              </rect>
+              <text [attr.x]="person.box[0] + 4"
+                    [attr.y]="personLabelY(person)"
+                    class="detection-label">
+                {{ person.person }}: {{ person.status }}
+              </text>
+            </g>
+            <g *ngFor="let item of livePpe">
+              <rect [attr.x]="item.box[0]"
+                    [attr.y]="item.box[1]"
+                    [attr.width]="item.box[2] - item.box[0]"
+                    [attr.height]="item.box[3] - item.box[1]"
+                    class="ppe-box">
+              </rect>
+              <text [attr.x]="item.box[0] + 3"
+                    [attr.y]="ppeLabelY(item)"
+                    class="detection-label ppe-label">
+                {{ item.name | uppercase }} {{ item.confidence | number:'1.2-2' }}
+              </text>
+            </g>
+          </svg>
+          <div class="camera-placeholder"
+               *ngIf="liveStatus === 'starting' && livePeople.length === 0 && livePpe.length === 0">
+            Connecting to webcam and loading detector...
+          </div>
+        </div>
+
+        <ng-template #cameraStopped>
+          <div class="camera-placeholder stopped">
+            <span>{{ liveStatus === 'error' ? 'Camera unavailable' : 'Camera monitoring is stopped' }}</span>
+            <small *ngIf="liveError">{{ liveError }}</small>
+          </div>
+        </ng-template>
+
+        <p class="live-error" *ngIf="liveStarted && liveError">{{ liveError }}</p>
+
+        <div class="people-grid" *ngIf="livePeople.length > 0">
+          <article class="person-card" *ngFor="let person of livePeople">
+            <div class="person-card-heading">
+              <strong>{{ person.person }}</strong>
+              <span class="status-chip"
+                    [class.compliant-chip]="person.status === 'COMPLIANT'"
+                    [class.violation-chip]="person.status === 'VIOLATION'">
+                {{ person.status }}
+              </span>
+            </div>
+            <p>Gloves <strong>{{ person.gloves ? 'Detected' : 'Missing' }}</strong></p>
+            <p>Hairnet <strong>{{ person.hairnet ? 'Detected' : 'Missing' }}</strong></p>
+          </article>
+        </div>
+      </section>
+
+    </div>
+
+  </main>
+
+</div>

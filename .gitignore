@@ -6,3 +6,42 @@ dataset/
 
 # Training outputs
 runs/
+
+# Python environment and cache
+.venv/
+__pycache__/
+*.pyc
+
+# Dataset and temporary files
+raw_dataset/
+prepared_dataset_clean/
+negative_videos/
+
+# Model training and temporary outputs
+*.log
+# Training label backups
+train_labels_backup/
+# Runtime-generated files
+snapshots/
+violations.csv
+
+# Debug images
+camera_test*.jpg
+class6_boxes.jpg
+# Unused model files
+models/best.pt
+models/ppe_best.pt
+# Extracted model archives
+models/best/
+models/ppe_extracted/
+# Development and dataset preparation scripts
+add_negative_images.py
+create_clean_dataset.py
+inspect_dataset.py
+inspect_negative.py
+inspect_other_negative.py
+make_kaggle_zip.py
+
+# Camera testing files
+camera_test.py
+camera_msmf_test.jpg

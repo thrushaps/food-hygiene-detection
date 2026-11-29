@@ -4,15 +4,14 @@ A Python/OpenCV/YOLO mini-project prototype that reads a webcam, detects people 
 
 ## Important model requirement
 
-This project code does **not** include trained PPE weights. The standard general-purpose YOLO weights (for example `yolov8n.pt`) do not reliably include glove and hairnet classes. You must obtain or train a YOLO model with classes matching the labels in `config.py`, then place its weights at:
+The existing detector uses these model files and does not require retraining:
 
-`models/ppe_best.pt`
-
-Create the `models` folder if needed. Check the dataset/model license before using it.
+- PPE detection: `models/ppe_best_v2.pt`
+- Person detection: `yolo11n.pt`
 
 ## Setup (Windows)
 
-1. Install Python 3.10 or 3.11 and VS Code.
+1. Install Python and Node.js/npm.
 2. Open this project folder in VS Code.
 3. Open **Terminal → New Terminal**.
 4. Create a virtual environment:
@@ -33,33 +32,63 @@ Create the `models` folder if needed. Check the dataset/model license before usi
    python -m pip install -r requirements.txt
    ```
 
-7. Put your PPE model at `models/ppe_best.pt`.
-8. Check class names and update the sets in `config.py`.
-9. Run:
+7. Install frontend packages:
 
    ```powershell
-   python main.py
+   cd frontend
+   npm ci
    ```
 
-Press **Q** to close the camera window.
+## Run the complete dashboard
+
+Start the backend from the repository root in one terminal:
+
+```powershell
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+Start Angular from a second terminal:
+
+```powershell
+cd frontend
+npm start -- --host 127.0.0.1 --port 4200
+```
+
+Open `http://localhost:4200/` and select **Live Monitoring** to start the webcam detector and display its live feed. Leaving that page stops the API-managed detector and releases the camera.
+
+To use the existing standalone desktop detector instead, stop live monitoring in the dashboard and run this from the repository root:
+
+```powershell
+python image_detection.py
+```
+
+The standalone detector and dashboard live feed share a camera lock; do not run both against the webcam at the same time. Press **Q** to close the standalone camera window.
 
 ## Folder structure
 
 ```text
 food_hygiene_detection_project/
 ├── main.py
+├── image_detection.py
+├── camera_lock.py
 ├── config.py
 ├── requirements.txt
 ├── data.yaml.example
 ├── README.md
 ├── models/
-│   └── ppe_best.pt       # add your trained PPE model
+│   └── ppe_best_v2.pt    # existing PPE model
+├── yolo11n.pt            # existing person model
+├── backend/
+│   └── main.py
+├── frontend/
 ├── dataset/              # optional: training data
 ├── snapshots/            # violation images created automatically
 └── violations.csv         # event log created automatically
 ```
 
 ## Training a custom YOLO model (if needed)
+
+This optional training guidance is not part of the dashboard setup. The current detector uses the existing model files listed above; do not retrain or replace them to run this project.
 
 1. Gather lawful, representative images of food-factory workers with and without the required PPE.
 2. Annotate boxes for `person`, `gloves`, and `head_cover` using a tool such as Roboflow or CVAT.
@@ -72,24 +101,22 @@ food_hygiene_detection_project/
    ```
 
 6. Inspect the training output, validate the model, and test it on images not used during training.
-7. Copy the selected `best.pt` into `models/ppe_best.pt`.
+7. Copy the selected `best.pt` into `models/ppe_best_v2.pt` only if you intentionally replace the current PPE model.
 
 Training is not guaranteed to work well with a small or unrepresentative dataset. Follow your dataset tool's export instructions.
 
-## How the program works
+## How the active detector works
 
-1. Open the webcam.
-2. Run YOLO on each frame.
-3. Read detections and class labels.
-4. Associate glove/head-cover boxes with person boxes using a simple geometric heuristic.
-5. If required PPE appears missing for 15 consecutive frames, save a snapshot and append timestamp, person index, violation type, and snapshot path to `violations.csv`.
-6. Draw the result and show the live frame.
+1. `image_detection.py` loads the existing PPE and person models and opens the webcam.
+2. The detector associates glove and hairnet detections with people and confirms each status after five consecutive frames.
+3. Violations are appended using the existing CSV columns and snapshots are saved in `snapshots/`.
+4. In standalone mode, annotated frames appear in the Python window. In dashboard mode, the same detection process publishes frames and detections to FastAPI for the Angular live feed.
 
 ## Limitations to document in your report
 
 - PPE detection depends on the model classes, dataset quality, lighting, camera angle, and occlusion.
 - The association logic is a simple heuristic, not a robust human-pose or tracking solution.
-- The `person_1`, `person_2` identifiers are per-frame indexes, not persistent identities; with multiple people they can change between frames.
+- The `Person 1`, `Person 2` identifiers are per-frame indexes, not persistent identities; with multiple people they can change between frames.
 - The prototype treats a PPE item that is not detected as missing. This can create false violations when equipment is hidden or the model misses it.
 - A real deployment needs testing, privacy safeguards, camera placement validation, and review by food-safety personnel.
 

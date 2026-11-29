@@ -4,6 +4,7 @@ import csv
 import cv2
 from ultralytics import YOLO
 from config import MODEL_PATH, CONFIDENCE, CAMERA_INDEX, VIOLATION_PERSIST_FRAMES, SNAPSHOT_DIR, LOG_FILE, PERSON_CLASSES, GLOVE_CLASSES, HEAD_COVER_CLASSES
+from camera_lock import CameraInUseError, CameraLock
 
 ROOT = Path(__file__).resolve().parent
 SNAPSHOTS = ROOT / SNAPSHOT_DIR
@@ -55,9 +56,17 @@ def main():
     names = model.names
     print("Model classes:", names)
     print("Expected classes in config.py:", PERSON_CLASSES, GLOVE_CLASSES, HEAD_COVER_CLASSES)
+    camera_lock = CameraLock()
+    try:
+        camera_lock.acquire()
+    except CameraInUseError as error:
+        print(error)
+        return
+
     camera = cv2.VideoCapture(CAMERA_INDEX)
     if not camera.isOpened():
         print("Could not open webcam. Check camera permissions or change CAMERA_INDEX in config.py.")
+        camera_lock.release()
         return
 
     persistence = {}
@@ -132,6 +141,7 @@ def main():
                 break
     finally:
         camera.release()
+        camera_lock.release()
         cv2.destroyAllWindows()
 
 if __name__ == "__main__":
