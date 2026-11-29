@@ -67,3 +67,17 @@ names: ['gloves', 'hairnet']
 print("Dataset preparation completed!")
 print("New dataset: prepared_dataset")
 print("Classes: gloves, hairnet")
+
+
+
+from pathlib import Path
+
+dataset = Path("prepared_dataset")
+
+for split in ["train", "valid", "test"]:
+    images = list((dataset / split / "images").glob("*"))
+    labels = list((dataset / split / "labels").glob("*.txt"))
+
+    print(f"\n{split.upper()}")
+    print("Images:", len(images))
+    print("Labels:", len(labels))
