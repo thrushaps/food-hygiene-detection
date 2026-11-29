@@ -45,3 +45,4 @@ make_kaggle_zip.py
 # Camera testing files
 camera_test.py
 camera_msmf_test.jpg
+prepare_dataset.py
