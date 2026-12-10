@@ -3,13 +3,19 @@ import { Component, OnDestroy, OnInit, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 
 interface Violation {
-  Date: string;
-  Time: string;
-  Person: string;
-  'Missing Equipment': string;
-  Status: string;
-  Snapshot: string;
-  snapshot_url: string | null;
+  Date?: string;
+  Time?: string;
+  Person?: string;
+  'Missing Equipment'?: string;
+  Status?: string;
+  Snapshot?: string;
+  snapshot_url?: string | null;
+  date?: string;
+  time?: string;
+  person?: string;
+  missing_equipment?: string;
+  status?: string;
+  snapshot?: string;
 }
 
 interface DashboardStats {
@@ -100,6 +106,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   setPage(page: Page): void {
+
     if (this.currentPage === 'live' && page !== 'live') {
       void this.stopLiveMonitoring();
     }
@@ -114,6 +121,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   async loadDashboard(): Promise<void> {
+
     this.loading = true;
 
     try {
@@ -129,11 +137,25 @@ export class App implements OnInit, OnDestroy {
       const stats: DashboardStats = await statsResponse.json();
       const records: Violation[] = await violationsResponse.json();
 
+      this.violations = records.map(item => ({
+        ...item,
+        Date: item.Date ?? item.date ?? '',
+        Time: item.Time ?? item.time ?? '',
+        Person: item.Person ?? item.person ?? '',
+        'Missing Equipment':
+          item['Missing Equipment'] ?? item.missing_equipment ?? '',
+        Status: item.Status ?? item.status ?? '',
+        Snapshot: item.Snapshot ?? item.snapshot ?? '',
+        snapshot_url: item.snapshot_url ?? null
+      }));
+
       this.totalViolations = stats.total_violations;
       this.totalRecords = stats.total_records;
       this.systemStatus = 'Active';
-      this.violations = records.sort((a, b) =>
-  `${b.Date} ${b.Time}`.localeCompare(`${a.Date} ${a.Time}`));
+
+      this.violations.sort((a, b) =>
+        `${b.Date} ${b.Time}`.localeCompare(`${a.Date} ${a.Time}`)
+      );
 
     } catch (error) {
       console.error('Dashboard loading error:', error);
@@ -141,11 +163,15 @@ export class App implements OnInit, OnDestroy {
 
     } finally {
       this.loading = false;
+      this.cdr.markForCheck();
     }
   }
 
   async startLiveMonitoring(): Promise<void> {
-    if (this.liveStarted) return;
+
+    if (this.liveStarted) {
+      return;
+    }
 
     this.liveStarted = true;
     this.liveStatus = 'starting';
@@ -172,12 +198,14 @@ export class App implements OnInit, OnDestroy {
 
       this.liveStarted = false;
       this.liveStatus = 'error';
+
       this.liveError =
         'Could not connect to the live detector. Check the backend and camera.';
     }
   }
 
   async stopLiveMonitoring(): Promise<void> {
+
     if (this.liveRefreshId !== undefined) {
       window.clearInterval(this.liveRefreshId);
       this.liveRefreshId = undefined;
@@ -191,7 +219,9 @@ export class App implements OnInit, OnDestroy {
     this.liveStatus = 'stopped';
     this.liveError = '';
 
-    if (!shouldStopBackend) return;
+    if (!shouldStopBackend) {
+      return;
+    }
 
     try {
       const response = await fetch(
@@ -228,7 +258,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   private async loadLiveDetections(): Promise<void> {
-    if (!this.liveStarted) return;
+
+    if (!this.liveStarted) {
+      return;
+    }
 
     try {
       const response = await fetch(
@@ -244,12 +277,14 @@ export class App implements OnInit, OnDestroy {
       this.liveStatus = state.status;
       this.livePeople = state.detections.people;
       this.livePpe = state.detections.ppe;
+
       this.liveFrameWidth = state.detections.frame_width;
       this.liveFrameHeight = state.detections.frame_height;
 
       this.cdr.markForCheck();
 
       if (state.status === 'error' || state.status === 'stopped') {
+
         this.liveStarted = false;
 
         if (this.liveRefreshId !== undefined) {

@@ -1,5 +1,7 @@
+import threading
+import time
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 import csv
 import cv2
 from ultralytics import YOLO
@@ -43,8 +45,69 @@ def append_log(timestamp, person_id, violation_type, snapshot):
     with LOG_PATH.open("a", newline="", encoding="utf-8") as f:
         csv.writer(f).writerow([timestamp, person_id, violation_type, snapshot])
 
+def cleanup_old_violations():
+    """Delete violation records and snapshots after 7 days."""
+    retention_period = timedelta(days=7)
+
+    while True:
+        try:
+            ensure_log()
+
+            cutoff = datetime.now() - retention_period
+            kept_rows = []
+
+            with LOG_PATH.open("r", newline="", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+
+                for row in reader:
+                    try:
+                        recorded_at = datetime.strptime(
+                            row["timestamp"],
+                            "%Y-%m-%d %H:%M:%S"
+                        )
+
+                        if recorded_at >= cutoff:
+                            kept_rows.append(row)
+                        else:
+                            snapshot = Path(row["snapshot"])
+
+                            if not snapshot.is_absolute():
+                                snapshot = ROOT / snapshot
+
+                            if snapshot.exists():
+                                snapshot.unlink()
+
+                    except (ValueError, KeyError):
+                        kept_rows.append(row)
+
+            with LOG_PATH.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(
+                    f,
+                    fieldnames=[
+                        "timestamp",
+                        "person_id",
+                        "violation_type",
+                        "snapshot"
+                    ]
+                )
+                writer.writeheader()
+                writer.writerows(kept_rows)
+
+        except Exception as error:
+            print("Automatic cleanup error:", error)
+
+        time.sleep(60)        
+
 def main():
     ensure_log()
+
+    cleanup_thread = threading.Thread(
+        target=cleanup_old_violations,
+        daemon=True
+    )
+    cleanup_thread.start()
+
+
     model_path = ROOT / MODEL_PATH
     if not model_path.exists():
         print(f"Model file not found: {model_path}")
@@ -88,7 +151,10 @@ def main():
 
             persons = [d for d in detections if d["label"] in PERSON_CLASSES]
             gloves = [d for d in detections if d["label"] in GLOVE_CLASSES]
-            covers = [d for d in detections if d["label"] in HEAD_COVER_CLASSES]
+            covers = [
+                d for d in detections
+                if d["label"] in HEAD_COVER_CLASSES and d["confidence"] >= 0.85
+           ]
 
             current_keys = set()
             for idx, person in enumerate(persons, start=1):
