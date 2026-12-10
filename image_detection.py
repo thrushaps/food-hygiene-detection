@@ -1,5 +1,4 @@
-﻿
-import urllib.error
+﻿import urllib.error
 from ultralytics import YOLO
 import torch
 
@@ -10,6 +9,7 @@ import csv
 import os
 import json
 import urllib.request
+import time
 
 from datetime import datetime
 from collections import deque
@@ -18,7 +18,7 @@ from camera_lock import CameraInUseError, CameraLock
 
 
 # ==========================================
-# LOAD MODELS
+# LOAD MODELS ONCE
 # ==========================================
 
 ppe_model = YOLO("models/food_hygiene_best.pt")
@@ -40,6 +40,8 @@ LIVE_FRAME_URL = os.environ.get(
 )
 
 LIVE_STOP_FILE = os.environ.get("HYGIENEGUARD_STOP_FILE")
+LIVE_START_FILE = os.environ.get("HYGIENEGUARD_START_FILE")
+LIVE_SHUTDOWN_FILE = os.environ.get("HYGIENEGUARD_SHUTDOWN_FILE")
 
 PPE_MODEL_CONFIDENCE = 0.10
 PERSON_CONFIDENCE = 0.50
@@ -49,7 +51,6 @@ MIN_CONFIDENCE = {
     "hairnet": 0.40
 }
 
-# Detection smoothing settings
 PPE_MAX_MISSED_FRAMES = 8
 PPE_MATCH_IOU = 0.20
 
@@ -539,369 +540,422 @@ def draw_box(image, box, color, label):
         2
     )
 
-
 # ==========================================
-# OPEN WEBCAM
-# ==========================================
-
-camera_lock = CameraLock()
-
-try:
-
-    camera_lock.acquire()
-
-except CameraInUseError as error:
-
-    print(error)
-    raise SystemExit(1)
-
-
-camera = cv2.VideoCapture(0, cv2.CAP_MSMF)
-
-camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-
-if not camera.isOpened():
-
-    print("Could not open webcam.")
-
-    camera_lock.release()
-
-    raise SystemExit(1)
-
-
-person_tracks = {}
-next_person_id = 1
-
-ppe_tracks = []
-
-print("Food Factory Hygiene Compliance Detection Started.")
-print("LIVE MODE:", LIVE_MODE)
-print("PPE MODEL CLASSES:", ppe_model.names)
-print("PERSON MODEL CLASSES:", person_model.names)
-
-
-# ==========================================
-# MAIN LOOP
+# CAMERA SESSION
 # ==========================================
 
-try:
+def run_camera_session():
+
+    camera_lock = CameraLock()
+
+    try:
+        camera_lock.acquire()
+
+    except CameraInUseError as error:
+        print(error)
+        return
+
+    camera = None
+
+    try:
+        camera = cv2.VideoCapture(0, cv2.CAP_MSMF)
+
+        camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
+        if not camera.isOpened():
+            print("Could not open webcam.")
+            return
+
+        person_tracks = {}
+        next_person_id = 1
+        ppe_tracks = []
+
+        print("Food Factory Hygiene Compliance Detection Started.")
+        print("LIVE MODE:", LIVE_MODE)
+        print("PPE MODEL CLASSES:", ppe_model.names)
+        print("PERSON MODEL CLASSES:", person_model.names)
+
+        # ==========================================
+        # MAIN DETECTION LOOP
+        # ==========================================
+
+        while True:
+
+            # Stop the current monitoring session
+            if LIVE_MODE:
+
+                if LIVE_SHUTDOWN_FILE and os.path.exists(
+                    LIVE_SHUTDOWN_FILE
+                ):
+                    break
+
+                if LIVE_STOP_FILE and os.path.exists(
+                    LIVE_STOP_FILE
+                ):
+                    break
+
+            success, frame = camera.read()
+
+            if not success:
+                print("Could not read webcam frame.")
+                break
+
+            output = frame.copy()
+
+            # ======================================
+            # 1. PERSON DETECTION AND TRACKING
+            # ======================================
+
+            current_person_boxes = detect_people(frame)
+
+            person_tracks, assignments, next_person_id = (
+                update_person_tracks(
+                    person_tracks,
+                    current_person_boxes,
+                    next_person_id
+                )
+            )
+
+            current_people = {}
+
+            for detection_index, track_id in assignments.items():
+                current_people[track_id] = person_tracks[track_id]
+
+            # ======================================
+            # 2. PPE DETECTION AND SMOOTHING
+            # ======================================
+
+            raw_ppe = detect_ppe(frame)
+
+            ppe_tracks = smooth_ppe_detections(
+                ppe_tracks,
+                raw_ppe
+            )
+
+            # ======================================
+            # 3. PPE TO PERSON ASSOCIATION
+            # ======================================
+
+            associate_ppe_with_people(
+                ppe_tracks,
+                current_people
+            )
+
+            # ======================================
+            # 4. COMPLIANCE STATUS STABILIZATION
+            # ======================================
+
+            live_people = []
+
+            for track_id, person in current_people.items():
+
+                person["gloves_history"].append(
+                    bool(person["gloves"])
+                )
+
+                person["hairnet_history"].append(
+                    bool(person["hairnet"])
+                )
+
+                # Stabilize glove detection
+                if len(person["gloves_history"]) >= MIN_STATUS_SAMPLES:
+
+                    gloves_ratio = (
+                        sum(person["gloves_history"]) /
+                        len(person["gloves_history"])
+                    )
+
+                    person["stable_gloves"] = (
+                        gloves_ratio >= 0.50
+                    )
+
+                # Stabilize hairnet detection
+                if len(person["hairnet_history"]) >= MIN_STATUS_SAMPLES:
+
+                    hairnet_ratio = (
+                        sum(person["hairnet_history"]) /
+                        len(person["hairnet_history"])
+                    )
+
+                    person["stable_hairnet"] = (
+                        hairnet_ratio >= 0.50
+                    )
+
+                # Check whether histories are ready
+                ready = (
+                    len(person["gloves_history"]) >= MIN_STATUS_SAMPLES
+                    and
+                    len(person["hairnet_history"]) >= MIN_STATUS_SAMPLES
+                )
+
+                has_gloves = person["stable_gloves"]
+                has_hairnet = person["stable_hairnet"]
+
+                if ready:
+
+                    raw_status = (
+                        "COMPLIANT"
+                        if has_gloves and has_hairnet
+                        else "VIOLATION"
+                    )
+
+                    person["history"].append(raw_status)
+
+                    history = list(person["history"])
+
+                    compliant_ratio = (
+                        history.count("COMPLIANT") / len(history)
+                    )
+
+                    if len(history) >= MIN_STATUS_SAMPLES:
+
+                        if compliant_ratio >= STATUS_VOTE_THRESHOLD:
+                            person["confirmed"] = "COMPLIANT"
+
+                        elif compliant_ratio <= (
+                            1.0 - STATUS_VOTE_THRESHOLD
+                        ):
+                            person["confirmed"] = "VIOLATION"
+
+                else:
+                    person["confirmed"] = "PENDING"
+
+                confirmed_status = person["confirmed"]
+
+                # Dashboard information
+                live_people.append({
+                    "person": f"Person {track_id}",
+                    "box": list(person["box"]),
+                    "gloves": has_gloves,
+                    "hairnet": has_hairnet,
+                    "status": confirmed_status
+                })
+
+                # ==================================
+                # DRAW PERSON BOX
+                # ==================================
+
+                if confirmed_status == "COMPLIANT":
+                    color = (0, 200, 0)
+
+                elif confirmed_status == "VIOLATION":
+                    color = (0, 0, 255)
+
+                else:
+                    color = (0, 255, 255)
+
+                label = (
+                    f"Person {track_id}: {confirmed_status}"
+                )
+
+                draw_box(
+                    output,
+                    person["box"],
+                    color,
+                    label
+                )
+
+                # ==================================
+                # VIOLATION LOGGING
+                # ==================================
+
+                if confirmed_status == "VIOLATION":
+
+                    if not person["logged_violation"]:
+
+                        missing = []
+
+                        if not has_gloves:
+                            missing.append("Gloves")
+
+                        if not has_hairnet:
+                            missing.append("Hairnet")
+
+                        missing_equipment = ", ".join(missing)
+
+                        now = datetime.now()
+
+                        snapshot_name = (
+                            f"violation_{now.strftime('%Y%m%d_%H%M%S_%f')}.jpg"
+                        )
+
+                        snapshot_path = os.path.join(
+                            SNAPSHOT_DIR,
+                            snapshot_name
+                        )
+
+                        cv2.imwrite(
+                            snapshot_path,
+                            frame
+                        )
+
+                        with open(
+                            LOG_FILE,
+                            "a",
+                            newline="",
+                            encoding="utf-8"
+                        ) as file:
+
+                            writer = csv.writer(file)
+
+                            writer.writerow([
+                                now.strftime("%Y-%m-%d"),
+                                now.strftime("%H:%M:%S"),
+                                f"Person {track_id}",
+                                missing_equipment,
+                                "VIOLATION",
+                                snapshot_path
+                            ])
+
+                        print(
+                            f"VIOLATION: Person {track_id} | "
+                            f"Missing: {missing_equipment}"
+                        )
+
+                        person["logged_violation"] = True
+
+                elif confirmed_status == "COMPLIANT":
+                    person["logged_violation"] = False
+
+            # ======================================
+            # 5. DRAW PPE BOXES
+            # ======================================
+
+            live_ppe = []
+
+            for ppe in ppe_tracks:
+
+                if ppe["seen"]:
+                    color = (255, 150, 0)
+                else:
+                    color = (150, 150, 150)
+
+                label = (
+                    f"{ppe['name'].upper()} "
+                    f"{ppe['confidence']:.2f}"
+                )
+
+                if not ppe["seen"]:
+                    label += " (held)"
+
+                draw_box(
+                    output,
+                    ppe["box"],
+                    color,
+                    label
+                )
+
+                live_ppe.append({
+                    "name": ppe["name"],
+                    "confidence": ppe["confidence"],
+                    "box": list(ppe["box"])
+                })
+
+            # ======================================
+            # 6. DISPLAY / LIVE MONITORING
+            # ======================================
+
+            if LIVE_MODE:
+
+                publish_live_frame(frame, {
+                    "frame_width": frame.shape[1],
+                    "frame_height": frame.shape[0],
+                    "people": live_people,
+                    "ppe": live_ppe
+                })
+
+            else:
+
+                cv2.imshow(
+                    "Food Factory Hygiene Compliance",
+                    output
+                )
+
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    break
+
+    finally:
+
+        # ==========================================
+        # RELEASE CAMERA AFTER EACH SESSION
+        # ==========================================
+
+        if camera is not None:
+            camera.release()
+
+        camera_lock.release()
+
+        cv2.destroyAllWindows()
+
+        print("Camera session stopped.")
+
+
+# ==========================================
+# PERSISTENT WORKER
+# ==========================================
+
+def run_persistent_worker():
+
+    print("Persistent HygieneGuard worker started.")
+    print("YOLO models are loaded and ready.")
 
     while True:
 
-        if LIVE_STOP_FILE and os.path.exists(LIVE_STOP_FILE):
+        # Exit only when the backend shuts down
+        if (
+            LIVE_SHUTDOWN_FILE
+            and os.path.exists(LIVE_SHUTDOWN_FILE)
+        ):
+            print("Worker shutdown requested.")
             break
 
-        success, frame = camera.read()
+        # Wait until the backend requests monitoring
+        if not (
+            LIVE_START_FILE
+            and os.path.exists(LIVE_START_FILE)
+        ):
+            time.sleep(0.25)
+            continue
 
-        if not success:
+        # A monitoring session has been requested
+        print("Starting live monitoring session...")
 
-            print("Could not read webcam frame.")
-            break
+        try:
+            run_camera_session()
 
-        output = frame.copy()
+        except Exception as error:
+            print("Live monitoring error:", error)
 
+        finally:
 
-        # ======================================
-        # 1. PERSON DETECTION AND TRACKING
-        # ======================================
+            # Tell the backend that this session has ended
+            if LIVE_START_FILE and os.path.exists(LIVE_START_FILE):
+                try:
+                    os.remove(LIVE_START_FILE)
+                except OSError:
+                    pass
 
-        current_person_boxes = detect_people(frame)
+            if LIVE_STOP_FILE and os.path.exists(LIVE_STOP_FILE):
+                try:
+                    os.remove(LIVE_STOP_FILE)
+                except OSError:
+                    pass
 
-        person_tracks, assignments, next_person_id = (
-            update_person_tracks(
-                person_tracks,
-                current_person_boxes,
-                next_person_id
-            )
-        )
+        print("Worker is waiting for the next Start request.")
 
-        current_people = {}
+    print("Persistent worker stopped.")
 
-        for detection_index, track_id in assignments.items():
 
-            current_people[track_id] = person_tracks[track_id]
+# ==========================================
+# PROGRAM ENTRY POINT
+# ==========================================
 
+if LIVE_MODE:
 
-        # ======================================
-        # 2. PPE DETECTION AND SMOOTHING
-        # ======================================
+    run_persistent_worker()
 
-        raw_ppe = detect_ppe(frame)
+else:
 
-        ppe_tracks = smooth_ppe_detections(
-            ppe_tracks,
-            raw_ppe
-        )
-
-
-        # ======================================
-        # 3. PPE TO PERSON ASSOCIATION
-        # ======================================
-
-        associate_ppe_with_people(
-            ppe_tracks,
-            current_people
-        )
-
-
-        # ======================================
-        # 4. COMPLIANCE STATUS STABILIZATION
-        # ======================================
-
-        live_people = []
-
-        for track_id, person in current_people.items():
-
-            # Save individual PPE detection history
-            person["gloves_history"].append(
-                bool(person["gloves"])
-            )
-
-            person["hairnet_history"].append(
-                bool(person["hairnet"])
-            )
-
-            # Stabilize glove detection
-            if len(person["gloves_history"]) >= MIN_STATUS_SAMPLES:
-
-                gloves_ratio = (
-                    sum(person["gloves_history"]) /
-                    len(person["gloves_history"])
-                )
-
-                person["stable_gloves"] = (
-                    gloves_ratio >= 0.50
-                )
-
-            # Stabilize hairnet detection
-            if len(person["hairnet_history"]) >= MIN_STATUS_SAMPLES:
-
-                hairnet_ratio = (
-                    sum(person["hairnet_history"]) /
-                    len(person["hairnet_history"])
-                )
-
-                person["stable_hairnet"] = (
-                    hairnet_ratio >= 0.50
-                )
-
-            # Check whether both histories are ready
-            ready = (
-                len(person["gloves_history"]) >= MIN_STATUS_SAMPLES
-                and
-                len(person["hairnet_history"]) >= MIN_STATUS_SAMPLES
-            )
-
-            has_gloves = person["stable_gloves"]
-            has_hairnet = person["stable_hairnet"]
-
-            if ready:
-
-                raw_status = (
-                    "COMPLIANT"
-                    if has_gloves and has_hairnet
-                    else "VIOLATION"
-                )
-
-                person["history"].append(raw_status)
-
-                history = list(person["history"])
-
-                compliant_ratio = (
-                    history.count("COMPLIANT") / len(history)
-                )
-
-                if len(history) >= MIN_STATUS_SAMPLES:
-
-                    if compliant_ratio >= STATUS_VOTE_THRESHOLD:
-
-                        person["confirmed"] = "COMPLIANT"
-
-                    elif compliant_ratio <= (
-                        1.0 - STATUS_VOTE_THRESHOLD
-                    ):
-
-                        person["confirmed"] = "VIOLATION"
-
-            else:
-
-                person["confirmed"] = "PENDING"
-
-            confirmed_status = person["confirmed"]
-
-            # Send person information to dashboard
-            live_people.append({
-                "person": f"Person {track_id}",
-                "box": list(person["box"]),
-                "gloves": has_gloves,
-                "hairnet": has_hairnet,
-                "status": confirmed_status
-            })
-
-
-            # ==================================
-            # DRAW PERSON BOX
-            # ==================================
-
-            if confirmed_status == "COMPLIANT":
-
-                color = (0, 200, 0)
-
-            elif confirmed_status == "VIOLATION":
-
-                color = (0, 0, 255)
-
-            else:
-
-                color = (0, 255, 255)
-
-            label = (
-                f"Person {track_id}: {confirmed_status}"
-            )
-
-            draw_box(
-                output,
-                person["box"],
-                color,
-                label
-            )
-
-
-            # ==================================
-            # VIOLATION LOGGING
-            # ==================================
-
-            if confirmed_status == "VIOLATION":
-
-                if not person["logged_violation"]:
-
-                    missing = []
-
-                    if not has_gloves:
-                        missing.append("Gloves")
-
-                    if not has_hairnet:
-                        missing.append("Hairnet")
-
-                    missing_equipment = ", ".join(missing)
-
-                    now = datetime.now()
-
-                    snapshot_name = (
-                        f"violation_{now.strftime('%Y%m%d_%H%M%S_%f')}.jpg"
-                    )
-
-                    snapshot_path = os.path.join(
-                        SNAPSHOT_DIR,
-                        snapshot_name
-                    )
-
-                    cv2.imwrite(
-                        snapshot_path,
-                        frame
-                    )
-
-                    with open(
-                        LOG_FILE,
-                        "a",
-                        newline="",
-                        encoding="utf-8"
-                    ) as file:
-
-                        writer = csv.writer(file)
-
-                        writer.writerow([
-                            now.strftime("%Y-%m-%d"),
-                            now.strftime("%H:%M:%S"),
-                            f"Person {track_id}",
-                            missing_equipment,
-                            "VIOLATION",
-                            snapshot_path
-                        ])
-
-                    print(
-                        f"VIOLATION: Person {track_id} | "
-                        f"Missing: {missing_equipment}"
-                    )
-
-                    person["logged_violation"] = True
-
-            elif confirmed_status == "COMPLIANT":
-
-                person["logged_violation"] = False
-
-
-        # ======================================
-        # 5. DRAW PPE BOXES
-        # ======================================
-
-        live_ppe = []
-
-        for ppe in ppe_tracks:
-
-            if ppe["seen"]:
-
-                color = (255, 150, 0)
-
-            else:
-
-                color = (150, 150, 150)
-
-            label = (
-                f"{ppe['name'].upper()} "
-                f"{ppe['confidence']:.2f}"
-            )
-
-            if not ppe["seen"]:
-                label += " (held)"
-
-            draw_box(
-                output,
-                ppe["box"],
-                color,
-                label
-            )
-
-            live_ppe.append({
-                "name": ppe["name"],
-                "confidence": ppe["confidence"],
-                "box": list(ppe["box"])
-            })
-
-
-        # ======================================
-        # 6. DISPLAY / LIVE MONITORING
-        # ======================================
-
-        if LIVE_MODE:
-
-            publish_live_frame(frame, {
-                "frame_width": frame.shape[1],
-                "frame_height": frame.shape[0],
-                "people": live_people,
-                "ppe": live_ppe
-            })
-
-        else:
-
-            cv2.imshow(
-                "Food Factory Hygiene Compliance",
-                output
-            )
-
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                break
-
-
-finally:
-
-    # ==========================================
-    # CLEANUP
-    # ==========================================
-
-    camera.release()
-
-    camera_lock.release()
-
-    cv2.destroyAllWindows()
+    # Normal standalone webcam mode
+    run_camera_session()

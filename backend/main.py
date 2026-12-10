@@ -1,4 +1,3 @@
-
 import json
 import os
 import subprocess
@@ -9,6 +8,7 @@ import time
 import uuid
 import csv
 import hashlib
+
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -58,7 +58,10 @@ live_detections = {
 }
 
 live_frame_number = 0
+
 live_stop_file = None
+live_start_file = None
+live_shutdown_file = None
 
 print("BACKEND FILE:", __file__)
 print("BACKEND CSV PATH:", CSV_FILE)
@@ -123,8 +126,6 @@ CLEANUP_INTERVAL_SECONDS = 60
 
 def _safe_snapshot_path(snapshot_value):
 
-    """Return a snapshot path only if it is inside the snapshots folder."""
-
     if not snapshot_value:
         return None
 
@@ -152,16 +153,8 @@ def _safe_snapshot_path(snapshot_value):
 
 def _normalise_csv_row(row):
 
-    """
-    Normalize current six-column CSV format and older formats.
-
-    Handles old four-column headers whose data rows actually
-    contain six values.
-    """
-
     extra = row.get(None) or []
 
-    # Old header with six-value data rows
     if extra and len(extra) >= 2:
 
         date = row.get("timestamp", "")
@@ -172,7 +165,6 @@ def _normalise_csv_row(row):
         status = extra[0] or "VIOLATION"
         snapshot = extra[1] or ""
 
-    # Genuine older four-column format
     elif "timestamp" in row and "person_id" in row:
 
         timestamp = row.get("timestamp", "")
@@ -185,7 +177,6 @@ def _normalise_csv_row(row):
         status = "VIOLATION"
         snapshot = row.get("snapshot", "")
 
-    # Correct six-column format
     else:
 
         date = row.get("Date", "")
@@ -344,10 +335,7 @@ def cleanup_expired_violations():
                     record.get("Snapshot", "")
                 )
 
-                if (
-                    snapshot_path
-                    and snapshot_path.is_file()
-                ):
+                if snapshot_path and snapshot_path.is_file():
 
                     try:
                         snapshot_path.unlink()
@@ -413,7 +401,7 @@ def start_violation_cleanup():
 def get_violations():
 
     with CSV_LOCK:
-        fieldnames, raw_records = _read_csv_rows()
+        _, raw_records = _read_csv_rows()
 
     records = []
 
@@ -421,9 +409,9 @@ def get_violations():
 
         record = _normalise_csv_row(row)
 
-        snapshot = record["Snapshot"]
-
-        snapshot_path = _safe_snapshot_path(snapshot)
+        snapshot_path = _safe_snapshot_path(
+            record["Snapshot"]
+        )
 
         filename = (
             snapshot_path.name
@@ -442,15 +430,11 @@ def get_violations():
 
         records.append({
             **record,
-
             "snapshot_url": snapshot_url,
-
             "date": record["Date"],
             "time": record["Time"],
             "person": record["Person"],
-
             "missing_equipment": record["Missing Equipment"],
-
             "status": record["Status"],
             "snapshot": record["Snapshot"]
         })
@@ -556,7 +540,6 @@ def delete_all_violations():
                 deleted_images += 1
 
             except OSError as error:
-
                 print(
                     "Could not delete snapshot:",
                     path,
@@ -588,6 +571,7 @@ def get_stats():
 
 # --------------------------------------------------
 # START LIVE DETECTOR
+# PERSISTENT YOLO WORKER
 # --------------------------------------------------
 
 def start_live_detector():
@@ -603,27 +587,70 @@ def _start_live_detector():
     global live_detections
     global live_frame_number
     global live_stop_file
+    global live_start_file
+    global live_shutdown_file
 
     with live_lock:
 
+        # Reuse existing worker if it is alive
         if (
             live_process is not None
             and live_process.poll() is None
         ):
+
+            if (
+                live_shutdown_file
+                and os.path.exists(live_shutdown_file)
+            ):
+                os.remove(live_shutdown_file)
+
+            if (
+                live_stop_file
+                and os.path.exists(live_stop_file)
+            ):
+                os.remove(live_stop_file)
+
+            if live_start_file:
+                Path(live_start_file).touch()
+
+            live_frame = None
+
+            live_detections = {
+                "frame_width": 640,
+                "frame_height": 480,
+                "people": [],
+                "ppe": []
+            }
+
+            live_frame_number = 0
+
             return
 
+        # Create control files for a new worker
+        token = uuid.uuid4().hex
+        temp_dir = tempfile.gettempdir()
+
         live_stop_file = os.path.join(
-            tempfile.gettempdir(),
-            f"hygieneguard-stop-{uuid.uuid4().hex}"
+            temp_dir,
+            f"hygieneguard-stop-{token}"
+        )
+
+        live_start_file = os.path.join(
+            temp_dir,
+            f"hygieneguard-start-{token}"
+        )
+
+        live_shutdown_file = os.path.join(
+            temp_dir,
+            f"hygieneguard-shutdown-{token}"
         )
 
         environment = os.environ.copy()
 
         environment["HYGIENEGUARD_LIVE_MODE"] = "1"
-
-        environment["HYGIENEGUARD_STOP_FILE"] = (
-            live_stop_file
-        )
+        environment["HYGIENEGUARD_STOP_FILE"] = live_stop_file
+        environment["HYGIENEGUARD_START_FILE"] = live_start_file
+        environment["HYGIENEGUARD_SHUTDOWN_FILE"] = live_shutdown_file
 
         environment["HYGIENEGUARD_FRAME_URL"] = (
             os.environ.get("HYGIENEGUARD_FRAME_URL")
@@ -665,9 +692,13 @@ def _start_live_detector():
 
         live_frame_number = 0
 
+        # Signal the worker to open the camera
+        Path(live_start_file).touch()
+
 
 # --------------------------------------------------
 # STOP LIVE DETECTOR
+# RELEASE CAMERA, KEEP YOLO MODELS LOADED
 # --------------------------------------------------
 
 def stop_live_detector():
@@ -678,15 +709,14 @@ def stop_live_detector():
 
 def _stop_live_detector():
 
-    global live_process
     global live_frame
     global live_detections
-    global live_stop_file
 
     with live_lock:
 
         process = live_process
         stop_file = live_stop_file
+        start_file = live_start_file
 
         if (
             process is not None
@@ -696,48 +726,33 @@ def _stop_live_detector():
 
             Path(stop_file).touch()
 
+    # Wait until the detector releases the camera
     if (
         process is not None
         and process.poll() is None
+        and start_file
     ):
 
-        try:
-            process.wait(timeout=15)
+        deadline = time.time() + 8
 
-        except subprocess.TimeoutExpired:
+        while (
+            time.time() < deadline
+            and process.poll() is None
+            and os.path.exists(start_file)
+        ):
 
-            process.terminate()
-
-            try:
-                process.wait(timeout=5)
-
-            except subprocess.TimeoutExpired:
-
-                process.kill()
-                process.wait(timeout=5)
+            time.sleep(0.05)
 
     with live_lock:
 
-        if live_process is process:
+        live_frame = None
 
-            live_process = None
-            live_frame = None
-
-            live_detections = {
-                "frame_width": 640,
-                "frame_height": 480,
-                "people": [],
-                "ppe": []
-            }
-
-            live_stop_file = None
-
-            if (
-                stop_file
-                and os.path.exists(stop_file)
-            ):
-
-                os.remove(stop_file)
+        live_detections = {
+            "frame_width": 640,
+            "frame_height": 480,
+            "people": [],
+            "ppe": []
+        }
 
 
 # --------------------------------------------------
@@ -755,6 +770,12 @@ def get_live_status():
 
         elif process.poll() is not None:
             status = "error"
+
+        elif (
+            live_start_file
+            and not os.path.exists(live_start_file)
+        ):
+            status = "stopped"
 
         elif live_frame is None:
             status = "starting"
@@ -882,6 +903,11 @@ def live_frame_stream():
             current_frame_number = live_frame_number
             process = live_process
 
+            stopped = (
+                live_start_file is not None
+                and not os.path.exists(live_start_file)
+            )
+
         if (
             current_frame is not None
             and current_frame_number != last_frame_number
@@ -902,11 +928,13 @@ def live_frame_stream():
         elif (
             process is None
             or process.poll() is not None
+            or stopped
         ):
 
             return
 
         else:
+
             time.sleep(0.05)
 
 
@@ -940,4 +968,38 @@ def get_live_detections():
 @app.on_event("shutdown")
 def stop_detector_on_shutdown():
 
-    stop_live_detector()
+    global live_process
+
+    with live_lifecycle_lock:
+
+        process = live_process
+
+        if (
+            process is not None
+            and process.poll() is None
+        ):
+
+            if live_shutdown_file:
+                Path(live_shutdown_file).touch()
+
+            if live_stop_file:
+                Path(live_stop_file).touch()
+
+            try:
+
+                process.wait(timeout=12)
+
+            except subprocess.TimeoutExpired:
+
+                process.terminate()
+
+                try:
+
+                    process.wait(timeout=5)
+
+                except subprocess.TimeoutExpired:
+
+                    process.kill()
+                    process.wait(timeout=5)
+
+        live_process = None
