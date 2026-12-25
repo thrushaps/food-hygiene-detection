@@ -579,7 +579,8 @@ def run_camera_session():
         # ==========================================
         # MAIN DETECTION LOOP
         # ==========================================
-
+        fps_start = time.time()
+        fps_frames = 0
         while True:
 
             # Stop the current monitoring session
@@ -874,6 +875,14 @@ def run_camera_session():
 
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
+                            # FPS measurement
+            fps_frames += 1
+
+            if fps_frames == 30:
+                elapsed = time.time() - fps_start
+                print(f"PROCESSING SPEED: {fps_frames / elapsed:.2f} FPS")
+                fps_start = time.time()
+                fps_frames = 0
 
     finally:
 
@@ -951,11 +960,8 @@ def run_persistent_worker():
 # PROGRAM ENTRY POINT
 # ==========================================
 
-if LIVE_MODE:
-
-    run_persistent_worker()
-
-else:
-
-    # Normal standalone webcam mode
-    run_camera_session()
+if __name__ == "__main__":
+    if LIVE_MODE:
+        run_persistent_worker()
+    else:
+        run_camera_session()
