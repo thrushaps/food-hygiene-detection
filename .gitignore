@@ -55,3 +55,10 @@ raw_dataset/
 runs/
 *.pt
 !yolo11n.pt
+
+models/*.pt
+*.jpg
+*.jpeg
+*.png
+*.zip
+!yolo11n.pt
