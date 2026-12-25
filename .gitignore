@@ -46,3 +46,12 @@ make_kaggle_zip.py
 camera_test.py
 camera_msmf_test.jpg
 prepare_dataset.py
+raw_dataset/
+runs/
+*.pt
+!yolo11n.pt
+
+raw_dataset/
+runs/
+*.pt
+!yolo11n.pt
